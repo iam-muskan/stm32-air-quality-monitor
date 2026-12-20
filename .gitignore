@@ -1,0 +1,15 @@
+# Build output
+*.bin
+*.elf
+*.hex
+*.map
+*.o
+*.d
+*.su
+
+# Build folders
+build/
+Build/
+Debug/
+Release/
+.metadata/
