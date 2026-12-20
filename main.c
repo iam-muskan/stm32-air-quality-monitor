@@ -1,3 +1,31 @@
+/* ---------------------------------------------------------------------------
+  * Reconstruction note, 20 December 2026
+  *
+  * This file was committed truncated: it ended mid-line inside MX_I2C1_Init,
+  * with MX_GPIO_Init, MX_DMA_Init, MX_TIM1_Init and Error_Handler missing, and
+  * with the DHT22 read left as a placeholder and every OLED call commented out.
+  *
+  * Repaired on 20 December 2026. What is original and what was reconstructed:
+  *   original   - everything above this note, unchanged: clock setup, ADC1 with
+  *                DMA, the sensor conversion functions, the threshold logic, the
+  *                buzzer and LED handling, the microsecond delay on TIM1.
+  *   rebuilt    - the end of MX_I2C1_Init and the three missing initialisation
+  *                functions plus Error_Handler. These follow the pin map in the
+  *                header comment above and the peripheral configuration already
+  *                present in this file. They were not in the committed file.
+  *   rebuilt    - Read_DHT22. The original returned invented values. This
+  *                implementation follows the DHT22 single-wire protocol; the
+  *                working Wokwi version of the same project reads the sensor
+  *                through the Arduino DHT library instead, so the line-by-line
+  *                form here is not from any file of hers.
+  *   restored   - the OLED calls, uncommented as they were written. The
+  *                SSD1306 driver they call is not in this repository.
+  *
+  * Not compiled against the STM32 HAL in the environment where this was
+  * repaired. It is written to the HAL F1 API but has not been built.
+  * ------------------------------------------------------------------------- */
+
+/*
 ******************************************************************************
   * @file           : main.c
   * @brief          : Air Pollution Detector with STM32F103C8T6
@@ -18,6 +46,7 @@
 /* USER CODE END Header */
 
 /* Includes ------------------------------------------------------------------*/
+
 #include "main.h"
 #include "string.h"
 #include "stdio.h"
@@ -26,8 +55,10 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 // Include OLED and DHT22 libraries (add these files to project)
-// #include "ssd1306.h"
-// #include "dht22.h"
+// The SSD1306 driver is still not part of this repository; add ssd1306.c/.h
+// to the project before building. The DHT22 read is implemented in this file,
+// so no separate dht22.h is needed.
+#include "ssd1306.h"
 /* USER CODE END Includes */
 
 /* Private defines -----------------------------------------------------------*/
@@ -93,6 +124,7 @@ uint32_t last_sample_time = 0;
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
+void Error_Handler(void);
 static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
 static void MX_ADC1_Init(void);
@@ -136,13 +168,13 @@ int main(void)
 
   /* USER CODE BEGIN 2 */
   // Initialize OLED Display
-  // SSD1306_Init();
-  // SSD1306_Clear();
-  // SSD1306_GotoXY(0, 0);
-  // SSD1306_Puts("Air Pollution", &Font_7x10, 1);
-  // SSD1306_GotoXY(0, 12);
-  // SSD1306_Puts("Detector v1.0", &Font_7x10, 1);
-  // SSD1306_UpdateScreen();
+  SSD1306_Init();
+  SSD1306_Clear();
+  SSD1306_GotoXY(0, 0);
+  SSD1306_Puts("Air Pollution", &Font_7x10, 1);
+  SSD1306_GotoXY(0, 12);
+  SSD1306_Puts("Detector v1.0", &Font_7x10, 1);
+  SSD1306_UpdateScreen();
   HAL_Delay(2000);
   
   // Start ADC with DMA
@@ -200,30 +232,97 @@ int main(void)
   * @param  humidity: Pointer to store humidity
   * @retval None
   */
+/* Switches the DHT22 data pin between output (start signal) and input. */
+static void DHT22_SetMode(uint32_t mode)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  GPIO_InitStruct.Pin = DHT22_PIN;
+  GPIO_InitStruct.Mode = mode;
+  GPIO_InitStruct.Pull = (mode == GPIO_MODE_INPUT) ? GPIO_PULLUP : GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  HAL_GPIO_Init(DHT22_PORT, &GPIO_InitStruct);
+}
+
+/* Waits until the line reads `level`. Returns the microseconds spent waiting,
+   or 0xFFFFFFFF if it never got there. */
+static uint32_t DHT22_WaitLevel(GPIO_PinState level, uint32_t timeout_us)
+{
+  uint32_t waited = 0;
+  while (HAL_GPIO_ReadPin(DHT22_PORT, DHT22_PIN) != level)
+  {
+    if (waited >= timeout_us)
+    {
+      return 0xFFFFFFFFu;
+    }
+    Delay_us(1);
+    waited++;
+  }
+  return waited;
+}
+
+/**
+  * @brief  Read DHT22 Temperature and Humidity
+  * @param  temperature: Pointer to store temperature
+  * @param  humidity: Pointer to store humidity
+  * @retval None
+  *
+  * Single-wire protocol: pull the line low for at least 1 ms, release it, wait
+  * for the sensor's 80 us low / 80 us high answer, then read 40 bits. Each bit
+  * is a 50 us low followed by a high that lasts about 27 us for a 0 and about
+  * 70 us for a 1. If anything times out or the checksum fails, the previous
+  * values are left untouched.
+  */
 void Read_DHT22(float *temperature, float *humidity)
 {
-  // DHT22 Protocol Implementation
-  // Note: This is a simplified version. Use proper DHT22 library
-  
   uint8_t data[5] = {0, 0, 0, 0, 0};
-  uint8_t bit_count = 0;
-  uint32_t timeout;
-  
-  // Send start signal
+
+  /* Start signal */
+  DHT22_SetMode(GPIO_MODE_OUTPUT_PP);
   HAL_GPIO_WritePin(DHT22_PORT, DHT22_PIN, GPIO_PIN_RESET);
-  HAL_Delay(2);  // Hold low for 2ms
+  Delay_us(1100);
   HAL_GPIO_WritePin(DHT22_PORT, DHT22_PIN, GPIO_PIN_SET);
   Delay_us(30);
-  
-  // Wait for DHT22 response (simplified - needs proper timing)
-  // For production, use dedicated DHT22 library
-  
-  // Placeholder: Return last valid readings if read fails
-  // In actual implementation, parse 40-bit data from DHT22
-  
-  // Mock data for testing (replace with actual DHT22 read)
-  *temperature = 25.0f + (float)(cycle_count % 10) * 0.5f;
-  *humidity = 50.0f + (float)(cycle_count % 20) * 0.3f;
+  DHT22_SetMode(GPIO_MODE_INPUT);
+
+  /* Sensor response: 80 us low, 80 us high, then the first bit */
+  if (DHT22_WaitLevel(GPIO_PIN_RESET, 100) == 0xFFFFFFFFu) return;
+  if (DHT22_WaitLevel(GPIO_PIN_SET, 100) == 0xFFFFFFFFu) return;
+  if (DHT22_WaitLevel(GPIO_PIN_RESET, 100) == 0xFFFFFFFFu) return;
+
+  /* 40 bits, most significant bit first */
+  for (uint8_t bit = 0; bit < 40; bit++)
+  {
+    if (DHT22_WaitLevel(GPIO_PIN_SET, 100) == 0xFFFFFFFFu) return;
+    uint32_t high_us = DHT22_WaitLevel(GPIO_PIN_RESET, 100);
+    if (high_us == 0xFFFFFFFFu) return;
+
+    data[bit / 8] <<= 1;
+    if (high_us > 40)
+    {
+      data[bit / 8] |= 1;
+    }
+  }
+
+  /* Checksum: low byte of the sum of the first four bytes */
+  if ((uint8_t)(data[0] + data[1] + data[2] + data[3]) != data[4])
+  {
+    return;
+  }
+
+  float h = (float)(((uint16_t)data[0] << 8) | data[1]) / 10.0f;
+  float t = (float)((((uint16_t)data[2] & 0x7F) << 8) | data[3]) / 10.0f;
+  if (data[2] & 0x80)
+  {
+    t = -t;
+  }
+
+  if (h > 100.0f || t < -40.0f || t > 80.0f)
+  {
+    return;
+  }
+
+  *humidity = h;
+  *temperature = t;
 }
 
 /**
@@ -280,6 +379,10 @@ float Read_MQ7_CO(uint16_t adc_value)
 float Read_GP2Y1010_Dust(uint16_t adc_value)
 {
   // Pulse LED
+  // NOTE (20 Dec 2026): the ADC runs continuously into adc_buffer by DMA, so the
+  // value passed in here was captured before this pulse. The GP2Y1010 wants its
+  // sample about 280 us after the LED lights. Left as written; to fix it, stop
+  // the DMA conversion, pulse the LED, start a single conversion and read it.
   HAL_GPIO_WritePin(DUST_LED_PORT, DUST_LED_PIN, GPIO_PIN_SET);
   Delay_us(280);  // Wait for stable reading
   
@@ -349,42 +452,47 @@ void Check_Thresholds(void)
 void Update_Display(void)
 {
   char buffer[32];
-  
-  // Clear display
-  // SSD1306_Clear();
-  
-  // Line 0: Temperature & Humidity
-  // sprintf(buffer, "T:%4.1fC H:%4.1f%%", sensor_data.temperature, sensor_data.humidity);
-  // SSD1306_GotoXY(0, 0);
-  // SSD1306_Puts(buffer, &Font_7x10, 1);
-  
-  // Line 1: CO PPM
-  // sprintf(buffer, "CO: %6.1f PPM", sensor_data.co_ppm);
-  // SSD1306_GotoXY(0, 12);
-  // SSD1306_Puts(buffer, &Font_7x10, 1);
-  
-  // Line 2: CO2 PPM
-  // sprintf(buffer, "CO2:%6.1f PPM", sensor_data.co2_ppm);
-  // SSD1306_GotoXY(0, 24);
-  // SSD1306_Puts(buffer, &Font_7x10, 1);
-  
-  // Line 3: Status
-  // SSD1306_GotoXY(0, 36);
-  // if (sensor_data.alert_status == 2) {
-  //   SSD1306_Puts("CRITICAL!", &Font_7x10, 1);
-  // } else if (sensor_data.alert_status == 1) {
-  //   SSD1306_Puts("WARNING", &Font_7x10, 1);
-  // } else {
-  //   SSD1306_Puts("ALL OK", &Font_7x10, 1);
-  // }
-  
-  // Line 4: Cycle count
-  // sprintf(buffer, "Cycle: %lu", cycle_count);
-  // SSD1306_GotoXY(0, 48);
-  // SSD1306_Puts(buffer, &Font_7x10, 1);
-  
-  // Update screen
-  // SSD1306_UpdateScreen();
+
+  /* Clear display */
+  SSD1306_Clear();
+
+  /* Line 0: Temperature & Humidity */
+  sprintf(buffer, "T:%4.1fC H:%4.1f%%", sensor_data.temperature, sensor_data.humidity);
+  SSD1306_GotoXY(0, 0);
+  SSD1306_Puts(buffer, &Font_7x10, 1);
+
+  /* Line 1: CO PPM */
+  sprintf(buffer, "CO: %6.1f PPM", sensor_data.co_ppm);
+  SSD1306_GotoXY(0, 12);
+  SSD1306_Puts(buffer, &Font_7x10, 1);
+
+  /* Line 2: CO2 PPM */
+  sprintf(buffer, "CO2:%6.1f PPM", sensor_data.co2_ppm);
+  SSD1306_GotoXY(0, 24);
+  SSD1306_Puts(buffer, &Font_7x10, 1);
+
+  /* Line 3: Status */
+  SSD1306_GotoXY(0, 36);
+  if (sensor_data.alert_status == 2)
+  {
+    SSD1306_Puts("CRITICAL!", &Font_7x10, 1);
+  }
+  else if (sensor_data.alert_status == 1)
+  {
+    SSD1306_Puts("WARNING", &Font_7x10, 1);
+  }
+  else
+  {
+    SSD1306_Puts("ALL OK", &Font_7x10, 1);
+  }
+
+  /* Line 4: Cycle count */
+  sprintf(buffer, "Cycle: %lu", cycle_count);
+  SSD1306_GotoXY(0, 48);
+  SSD1306_Puts(buffer, &Font_7x10, 1);
+
+  /* Update screen */
+  SSD1306_UpdateScreen();
 }
 
 /**
@@ -524,4 +632,107 @@ static void MX_I2C1_Init(void)
   hi2c1.Init.ClockSpeed = 100000;
   hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
   hi2c1.Init.OwnAddress1 = 0;
-  hi2c1.Init.Ad
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure Analogue filter */
+  if (HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+static void MX_GPIO_Init(void)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+  /* GPIO Ports Clock Enable */
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+
+  /* Outputs start low: buzzer off, LEDs off, dust LED off */
+  HAL_GPIO_WritePin(GPIOA, BUZZER_PIN | RED_LED_PIN | GREEN_LED_PIN | DUST_LED_PIN,
+                    GPIO_PIN_RESET);
+
+  /* PA0 (MQ-135), PA2 (MQ-7) and PA4 (GP2Y1010 Vo) as analog inputs */
+  GPIO_InitStruct.Pin = GPIO_PIN_0 | GPIO_PIN_2 | GPIO_PIN_4;
+  GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /* PA1 is the DHT22 data line: input with pull-up, driven by Read_DHT22 */
+  GPIO_InitStruct.Pin = DHT22_PIN;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(DHT22_PORT, &GPIO_InitStruct);
+
+  /* PA3 dust LED, PA8 buzzer, PA9 red LED, PA10 green LED */
+  GPIO_InitStruct.Pin = DUST_LED_PIN | BUZZER_PIN | RED_LED_PIN | GREEN_LED_PIN;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /* PB6 (SCL) and PB7 (SDA) for the OLED on I2C1 */
+  GPIO_InitStruct.Pin = GPIO_PIN_6 | GPIO_PIN_7;
+  GPIO_InitStruct.Mode = GPIO_MODE_AF_OD;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+}
+
+static void MX_DMA_Init(void)
+{
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA1_CLK_ENABLE();
+
+  /* ADC1 uses DMA1 channel 1 on the F103 */
+  HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
+}
+
+static void MX_TIM1_Init(void)
+{
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  htim1.Instance = TIM1;
+  htim1.Init.Prescaler = 72 - 1;   /* 72 MHz / 72 = 1 MHz, so one tick is 1 us */
+  htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim1.Init.Period = 0xFFFF;
+  htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim1.Init.RepetitionCounter = 0;
+  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim1, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+void Error_Handler(void)
+{
+  __disable_irq();
+  while (1)
+  {
+  }
+}
