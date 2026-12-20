@@ -226,12 +226,6 @@ int main(void)
 
 /* USER CODE BEGIN 4 */
 
-/**
-  * @brief  Read DHT22 Temperature and Humidity
-  * @param  temperature: Pointer to store temperature
-  * @param  humidity: Pointer to store humidity
-  * @retval None
-  */
 /* Switches the DHT22 data pin between output (start signal) and input. */
 static void DHT22_SetMode(uint32_t mode)
 {
